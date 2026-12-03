@@ -45,11 +45,11 @@ The user resource status reflects only the Teleport login lockout (`user.status.
 
 To use the login actions, the role needs `read` and `update` verbs on the `user` resource.
 
-The `logins` trait affects SSH access only for roles whose `allow.logins` uses a template that references it, such as `{{internal.logins}}` or `{{external.logins}}`. This effect is not yet verified on a Teleport server. The connector does not check the format of login values beyond trimming whitespace and rejecting an empty value.
+Teleport grants SSH access through roles. The login actions change only the `logins` trait of the user. The trait allows a login only when a role that the user holds lists logins with a template that references the trait, such as `{{internal.logins}}` or `{{external.logins}}`. A role with fixed logins ignores the trait. To allow a login, a role that is assigned to the user must allow it, either through the trait template or by listing the login directly. The connector does not check the format of a login value. It only trims whitespace and rejects an empty value.
 
 Example arguments for `lock_user`: `{"user": "jane-doe", "duration": "24h", "message": "Locked pending investigation"}`.
 
-Example automation use for `add_user_login`: run the action with `{"user": "jane-doe", "login": "ubuntu"}` when an access workflow gives a person SSH access. Run `remove_user_login` with the same arguments when the access ends.
+Example automation use for `add_user_login`: run the action with `{"user": "jane-doe", "login": "ubuntu"}` to add `ubuntu` to the `logins` trait of the user. A role assigned to the user must also allow the login. Run `remove_user_login` with the same arguments to remove the login from the trait.
 
 ## Configure the Teleport connector
 

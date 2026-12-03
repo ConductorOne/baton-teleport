@@ -91,7 +91,7 @@ func (l *lockActions) changeUserLogin(ctx context.Context, args *structpb.Struct
 	if login == "" {
 		return nil, nil, fmt.Errorf("baton-teleport: %s is required", argLogin)
 	}
-	if err := l.refuseOwnUser(ctx, user, "change logins of", "changing its logins could remove the connector's own access"); err != nil {
+	if err := l.refuseOwnUser(ctx, user, "change logins of", "changing its logins could remove the connector's own access", userRBACHint); err != nil {
 		return nil, nil, err
 	}
 
@@ -101,7 +101,7 @@ func (l *lockActions) changeUserLogin(ctx context.Context, args *structpb.Struct
 			if trace.IsNotFound(err) {
 				return nil, nil, fmt.Errorf("baton-teleport: user %q not found: %w", user, err)
 			}
-			return nil, nil, wrapAPIError(err, "failed to get user %q", user)
+			return nil, nil, wrapAPIErrorWithHint(err, userRBACHint, "failed to get user %q", user)
 		}
 
 		logins := slices.Clone(current.GetLogins())
@@ -122,10 +122,8 @@ func (l *lockActions) changeUserLogin(ctx context.Context, args *structpb.Struct
 			return loginResult(user, logins, true), nil, nil
 		case trace.IsCompareFailed(err):
 			continue
-		case trace.IsAccessDenied(err):
-			return nil, nil, fmt.Errorf("baton-teleport: failed to update user %q: missing RBAC; the connector role needs rules for resource 'user' with verbs [read, update]: %w", user, err)
 		default:
-			return nil, nil, fmt.Errorf("baton-teleport: failed to update user %q: %w", user, err)
+			return nil, nil, wrapAPIErrorWithHint(err, userRBACHint, "failed to update user %q", user)
 		}
 	}
 	return nil, nil, fmt.Errorf("baton-teleport: user %q was changed by another writer; gave up after %d attempts, retry the action", user, maxLoginUpdateAttempts)

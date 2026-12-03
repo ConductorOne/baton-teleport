@@ -285,6 +285,22 @@ func TestLoginActionsAccessDeniedHint(t *testing.T) {
 	require.Equal(t, 1, api.updateCalls)
 }
 
+func TestLoginActionsGetUserAccessDeniedHint(t *testing.T) {
+	api := newFakeLoginAPI(t)
+	api.getErr = trace.AccessDenied("nope")
+	_, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "root"})
+	require.ErrorContains(t, err, "verbs [read, update]")
+	require.NotContains(t, err.Error(), "lock RBAC")
+}
+
+func TestLoginActionsCurrentUserAccessDeniedHint(t *testing.T) {
+	api := newFakeLoginAPI(t)
+	api.currentUserErr = trace.AccessDenied("nope")
+	_, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "root"})
+	require.ErrorContains(t, err, "verbs [read, update]")
+	require.NotContains(t, err.Error(), "lock RBAC")
+}
+
 func TestLoginActionsGetUserError(t *testing.T) {
 	api := newFakeLoginAPI(t)
 	api.getErr = errors.New("unreachable")
