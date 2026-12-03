@@ -233,6 +233,8 @@ TELEPORT_CONFIG_FILE="" tctl auth sign --ttl=8h --user=<email_account> --out=aut
 
 We started Baton because we were tired of taking screenshots and manually building spreadsheets. We welcome contributions, and ideas, no matter how small -- our goal is to make identity and permissions sprawl less painful for everyone. If you have questions, concerns, or ideas: Please open a Github Issue!
 
+For tests, including the fake Teleport server and the live conformance mode, see [docs/testing.md](docs/testing.md).
+
 See [CONTRIBUTING.md](https://github.com/ConductorOne/baton/blob/main/CONTRIBUTING.md) for more details.
 
 # `baton-teleport` Command Line Usage
