@@ -74,7 +74,7 @@ func TestRoleGrants(t *testing.T) {
 	require.Empty(t, grants)
 }
 
-func TestRoleGrantAddsRoleAndUpdatesLogins(t *testing.T) {
+func TestRoleGrantAddsRoleAndKeepsLogins(t *testing.T) {
 	f := newTestEnv(t)
 	ctx := context.Background()
 
@@ -88,7 +88,7 @@ func TestRoleGrantAddsRoleAndUpdatesLogins(t *testing.T) {
 
 	roles, logins := f.userWithRoles(t, f.alice, []string{f.access, f.reviewer})
 	require.ElementsMatch(t, []string{f.access, f.reviewer}, roles)
-	require.Equal(t, expectedLoginsAfterMutation([]string{f.alice}, f.alice), logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{aliceLogin}), logins)
 }
 
 func TestRoleGrantWhenUserHasNoLogins(t *testing.T) {
@@ -104,7 +104,7 @@ func TestRoleGrantWhenUserHasNoLogins(t *testing.T) {
 
 	roles, logins := f.userWithRoles(t, carol, []string{f.access, f.reviewer})
 	require.ElementsMatch(t, []string{f.access, f.reviewer}, roles)
-	require.Equal(t, expectedLoginsAfterMutation(nil, carol), logins)
+	require.ElementsMatch(t, expectedLoginsAfterMutation(nil), logins)
 }
 
 func TestRoleGrantIsIdempotent(t *testing.T) {
@@ -119,7 +119,7 @@ func TestRoleGrantIsIdempotent(t *testing.T) {
 	for range 2 {
 		_, _, err := f.roles.Grant(ctx, principal, entitlement)
 		require.NoError(t, err)
-		wantLogins = expectedLoginsAfterMutation(wantLogins, f.bob)
+		wantLogins = expectedLoginsAfterMutation(wantLogins)
 
 		roles, logins := f.userWithRoles(t, f.bob, []string{f.access, f.reviewer, f.auditor})
 		require.ElementsMatch(t, []string{f.access, f.reviewer, f.auditor}, roles)
@@ -168,7 +168,7 @@ func TestRoleGrantErrors(t *testing.T) {
 	})
 }
 
-func TestRoleRevokeRemovesRoleAndUpdatesLogins(t *testing.T) {
+func TestRoleRevokeRemovesRoleAndKeepsLogins(t *testing.T) {
 	f := newTestEnv(t)
 	ctx := context.Background()
 
@@ -180,7 +180,7 @@ func TestRoleRevokeRemovesRoleAndUpdatesLogins(t *testing.T) {
 
 	roles, logins := f.userWithRoles(t, f.bob, []string{f.access})
 	require.Equal(t, []string{f.access}, roles)
-	require.Equal(t, expectedLoginsAfterMutation([]string{"root"}, f.bob), logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{"root"}), logins)
 }
 
 func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
@@ -194,7 +194,7 @@ func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
 
 	roles, logins := f.userWithRoles(t, f.alice, []string{f.access})
 	require.Equal(t, []string{f.access}, roles)
-	require.Equal(t, expectedLoginsAfterMutation([]string{f.alice}, f.alice), logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{aliceLogin}), logins)
 }
 
 func TestRoleRevokeErrors(t *testing.T) {
