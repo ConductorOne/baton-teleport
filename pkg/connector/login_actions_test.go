@@ -83,6 +83,11 @@ func runLoginAction(t *testing.T, api lockAPI, add bool, args map[string]any) (*
 	return res, err
 }
 
+func requireApplied(t *testing.T, res *structpb.Struct) {
+	t.Helper()
+	require.True(t, res.GetFields()["applied"].GetBoolValue())
+}
+
 func resultLogins(t *testing.T, res *structpb.Struct) []string {
 	var out []string
 	for _, v := range res.GetFields()["logins"].GetListValue().GetValues() {
@@ -95,6 +100,7 @@ func TestAddUserLogin(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", []string{"root"}, []string{"access"}, nil))
 	res, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "  ubuntu "})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Equal(t, 1, api.updateCalls)
 	require.Equal(t, []string{"root", "ubuntu"}, api.updatedUser.GetLogins())
 	require.Equal(t, "alice", res.GetFields()["user"].GetStringValue())
@@ -106,6 +112,7 @@ func TestAddUserLoginToUserWithoutLogins(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", nil, nil, nil))
 	res, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "root"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Equal(t, []string{"root"}, resultLogins(t, res))
 	require.True(t, res.GetFields()["changed"].GetBoolValue())
 }
@@ -114,6 +121,7 @@ func TestRemoveUserLogin(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", []string{"root", "ubuntu"}, nil, nil))
 	res, err := runLoginAction(t, api, false, map[string]any{"user": "alice", "login": "root"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Equal(t, 1, api.updateCalls)
 	require.Equal(t, []string{"ubuntu"}, api.updatedUser.GetLogins())
 	require.Equal(t, []string{"ubuntu"}, resultLogins(t, res))
@@ -124,6 +132,7 @@ func TestRemoveLastLogin(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", []string{"root"}, nil, nil))
 	res, err := runLoginAction(t, api, false, map[string]any{"user": "alice", "login": "root"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Empty(t, resultLogins(t, res))
 	require.NotNil(t, res.GetFields()["logins"].GetListValue())
 	require.Empty(t, api.updatedUser.GetLogins())
@@ -133,6 +142,7 @@ func TestAddUserLoginAlreadyPresent(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", []string{"root"}, nil, nil))
 	res, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "root"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Zero(t, api.updateCalls)
 	require.False(t, res.GetFields()["changed"].GetBoolValue())
 	require.Equal(t, []string{"root"}, resultLogins(t, res))
@@ -142,6 +152,7 @@ func TestRemoveUserLoginAbsent(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", []string{"root"}, nil, nil))
 	res, err := runLoginAction(t, api, false, map[string]any{"user": "alice", "login": "ubuntu"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Zero(t, api.updateCalls)
 	require.False(t, res.GetFields()["changed"].GetBoolValue())
 	require.Equal(t, []string{"root"}, resultLogins(t, res))
@@ -151,6 +162,7 @@ func TestRemoveUserLoginAbsentWithNoLogins(t *testing.T) {
 	api := newFakeLoginAPI(t, loginUser(t, "alice", nil, nil, nil))
 	res, err := runLoginAction(t, api, false, map[string]any{"user": "alice", "login": "ubuntu"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Zero(t, api.updateCalls)
 	require.NotNil(t, res.GetFields()["logins"].GetListValue())
 	require.Empty(t, resultLogins(t, res))
@@ -232,6 +244,7 @@ func TestLoginActionsRetryOnCompareFailed(t *testing.T) {
 	api.updateErrs = []error{trace.CompareFailed("stale"), trace.CompareFailed("stale")}
 	res, err := runLoginAction(t, api, true, map[string]any{"user": "alice", "login": "ubuntu"})
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.Equal(t, 3, api.updateCalls)
 	require.Equal(t, 3, api.getCalls)
 	require.True(t, res.GetFields()["changed"].GetBoolValue())
@@ -244,6 +257,7 @@ func TestLoginActionsRetryStopsWhenAlreadyApplied(t *testing.T) {
 	la := &lockActions{api: &concurrentWriterAPI{fakeLoginAPI: api, login: "ubuntu"}, now: time.Now}
 	res, _, err := la.addUserLogin(context.Background(), newArgs(t, map[string]any{"user": "alice", "login": "ubuntu"}))
 	require.NoError(t, err)
+	requireApplied(t, res)
 	require.False(t, res.GetFields()["changed"].GetBoolValue())
 	require.Equal(t, 1, api.updateCalls)
 }
@@ -312,7 +326,7 @@ func TestLoginActionsGetUserError(t *testing.T) {
 func TestLoginSchemas(t *testing.T) {
 	for _, schema := range []*v2.BatonActionSchema{addUserLoginSchema(), removeUserLoginSchema()} {
 		require.Equal(t, []string{"user", "login"}, schemaFieldNames(schema.GetArguments()))
-		require.Equal(t, []string{"user", "logins", "changed"}, schemaFieldNames(schema.GetReturnTypes()))
+		require.Equal(t, []string{"user", "logins", "applied", "changed"}, schemaFieldNames(schema.GetReturnTypes()))
 		for _, arg := range schema.GetArguments() {
 			require.True(t, arg.GetIsRequired(), arg.GetName())
 		}

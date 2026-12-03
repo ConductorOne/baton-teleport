@@ -38,9 +38,15 @@ func loginReturnTypes() []*config.Field {
 			StringSliceField: &config.StringSliceField{},
 		}.Build(),
 		config.Field_builder{
+			Name:        "applied",
+			DisplayName: "Applied",
+			Description: "True on every successful call. It means the logins trait is in the requested state.",
+			BoolField:   &config.BoolField{},
+		}.Build(),
+		config.Field_builder{
 			Name:        "changed",
 			DisplayName: "Changed",
-			Description: "True if the connector updated the user. False if the logins trait already had the requested state.",
+			Description: "True only if this call updated the user. False if the logins trait already had the requested state.",
 			BoolField:   &config.BoolField{},
 		}.Build(),
 	}
@@ -136,6 +142,7 @@ func loginResult(user string, logins []string, changed bool) *structpb.Struct {
 	return actions.NewReturnValues(true,
 		actions.NewStringReturnField("user", user),
 		actions.NewStringListReturnField("logins", logins),
+		actions.NewBoolReturnField("applied", true),
 		actions.NewBoolReturnField("changed", changed),
 	)
 }

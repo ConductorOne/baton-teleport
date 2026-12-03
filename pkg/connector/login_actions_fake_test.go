@@ -62,6 +62,7 @@ func TestLoginActionsAgainstFakeServer(t *testing.T) {
 
 		res, _, err := e.la.addUserLogin(ctx, args)
 		require.NoError(t, err)
+		requireApplied(t, res)
 		require.True(t, res.GetFields()["changed"].GetBoolValue())
 		require.Equal(t, []string{"root", "ubuntu"}, resultLogins(t, res))
 		stored := e.stored(t)
@@ -71,6 +72,7 @@ func TestLoginActionsAgainstFakeServer(t *testing.T) {
 
 		res, _, err = e.la.removeUserLogin(ctx, args)
 		require.NoError(t, err)
+		requireApplied(t, res)
 		require.True(t, res.GetFields()["changed"].GetBoolValue())
 		stored = e.stored(t)
 		require.Equal(t, []string{"root"}, stored.GetLogins())
@@ -84,9 +86,11 @@ func TestLoginActionsAgainstFakeServer(t *testing.T) {
 
 		res, _, err := e.la.addUserLogin(ctx, newArgs(t, map[string]any{"user": e.user, "login": "root"}))
 		require.NoError(t, err)
+		requireApplied(t, res)
 		require.False(t, res.GetFields()["changed"].GetBoolValue())
 		res, _, err = e.la.removeUserLogin(ctx, newArgs(t, map[string]any{"user": e.user, "login": "absent"}))
 		require.NoError(t, err)
+		requireApplied(t, res)
 		require.False(t, res.GetFields()["changed"].GetBoolValue())
 
 		require.Zero(t, e.api.updateCalls)
