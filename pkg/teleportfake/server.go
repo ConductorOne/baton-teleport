@@ -213,6 +213,32 @@ func (a authService) GetRole(_ context.Context, req *proto.GetRoleRequest) (*typ
 	return role.Clone().(*types.RoleV6), nil
 }
 
+func (a authService) CreateRole(_ context.Context, req *proto.CreateRoleRequest) (*types.RoleV6, error) {
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+
+	name := req.Role.GetName()
+	if _, ok := a.s.roles[name]; ok {
+		return nil, trail.ToGRPC(trace.AlreadyExists("role %q already exists", name))
+	}
+
+	role := req.Role.Clone().(*types.RoleV6)
+	a.s.stampRevision(&role.Metadata)
+	a.s.roles[name] = role
+	return role.Clone().(*types.RoleV6), nil
+}
+
+func (a authService) DeleteRole(_ context.Context, req *proto.DeleteRoleRequest) (*emptypb.Empty, error) {
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+
+	if _, ok := a.s.roles[req.Name]; !ok {
+		return nil, trail.ToGRPC(trace.NotFound("role %q is not found", req.Name))
+	}
+	delete(a.s.roles, req.Name)
+	return &emptypb.Empty{}, nil
+}
+
 func (a authService) CreateResetPasswordToken(_ context.Context, req *proto.CreateResetPasswordTokenRequest) (*types.UserTokenV3, error) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
@@ -279,8 +305,14 @@ func (u usersService) UpdateUser(_ context.Context, req *userspb.UpdateUserReque
 	defer u.s.mu.Unlock()
 
 	name := req.User.GetName()
-	if _, ok := u.s.users[name]; !ok {
+	current, ok := u.s.users[name]
+	if !ok {
 		return nil, trail.ToGRPC(trace.NotFound("user %q is not found", name))
+	}
+	if revision := req.User.GetRevision(); revision != "" && revision != current.GetRevision() {
+		return nil, trail.ToGRPC(trace.CompareFailed(
+			"resource revision does not match, it may have been concurrently created|modified|deleted; " +
+				"please work from the latest state, or use --force to overwrite"))
 	}
 
 	user := req.User.DeepCopy().(*types.UserV2)

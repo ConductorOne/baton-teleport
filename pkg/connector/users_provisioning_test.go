@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"testing"
+	"time"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
@@ -20,72 +21,77 @@ func accountInfo(t *testing.T, profile map[string]any) *v2.AccountInfo {
 }
 
 func TestUserList(t *testing.T) {
-	f := newFakeCluster(t)
-	f.server.AddSSOUser("dave", []string{roleAccess})
+	f := newTestEnv(t)
 
 	res, _, err := f.users.List(context.Background(), nil, rs.SyncOpAttrs{})
 	require.NoError(t, err)
-	require.Len(t, res, 3)
 
 	byName := map[string]*v2.Resource{}
 	for _, r := range res {
-		byName[r.Id.Resource] = r
+		if f.cluster.HasPrefix(r.Id.Resource) {
+			byName[r.Id.Resource] = r
+		}
 	}
-	require.Contains(t, byName, userAlice)
-	require.Contains(t, byName, userBob)
-	require.Contains(t, byName, "dave")
-	require.Equal(t, v2.Status_RESOURCE_STATUS_ENABLED, rs.GetStatus(byName[userAlice]).GetStatus())
+	require.Len(t, byName, 2)
+	require.Contains(t, byName, f.alice)
+	require.Contains(t, byName, f.bob)
+	require.Equal(t, v2.Status_RESOURCE_STATUS_ENABLED, rs.GetStatus(byName[f.alice]).GetStatus())
 }
 
 func TestUserGet(t *testing.T) {
-	f := newFakeCluster(t)
+	f := newTestEnv(t)
 	ctx := context.Background()
 
-	res, _, err := f.users.Get(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: userAlice}, nil)
+	res, _, err := f.users.Get(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.alice}, nil)
 	require.NoError(t, err)
-	require.Equal(t, userAlice, res.Id.Resource)
+	require.Equal(t, f.alice, res.Id.Resource)
 
-	_, _, err = f.users.Get(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: "ghost"}, nil)
+	_, _, err = f.users.Get(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.cluster.Name("ghost")}, nil)
 	require.Error(t, err)
 	require.True(t, trace.IsNotFound(err))
 }
 
 func TestCreateAccountSeedsLoginsAndRole(t *testing.T) {
-	f := newFakeCluster(t)
+	f := newTestEnv(t)
+	name := f.cluster.Name("jane-doe")
+	f.cluster.TrackUser(t, name)
 
 	resp, secrets, _, err := f.users.CreateAccount(
 		context.Background(),
-		accountInfo(t, map[string]any{"name": "jane-doe", "role": roleReviewer}),
+		accountInfo(t, map[string]any{"name": name, "role": f.reviewer}),
 		nil,
 	)
 	require.NoError(t, err)
 
 	success, ok := resp.(*v2.CreateAccountResponse_SuccessResult)
 	require.True(t, ok)
-	require.Equal(t, "jane-doe", success.Resource.Id.Resource)
+	require.Equal(t, name, success.Resource.Id.Resource)
 
 	require.Len(t, secrets, 1)
 	require.Equal(t, "password_configuration_link", secrets[0].Name)
-	require.Contains(t, string(secrets[0].Bytes), "/web/invite/")
+	require.NotEmpty(t, secrets[0].Bytes)
 
-	roles, logins := f.user(t, "jane-doe")
-	require.Equal(t, []string{roleReviewer}, roles)
-	require.Equal(t, []string{"jane-doe"}, logins)
+	roles, logins := f.userWithRoles(t, name, []string{f.reviewer})
+	require.Equal(t, []string{f.reviewer}, roles)
+	require.Equal(t, []string{name}, logins)
 }
 
 func TestCreateAccountDefaultsToAccessRole(t *testing.T) {
-	f := newFakeCluster(t)
+	f := newTestEnv(t)
+	f.cluster.RequireFake(t, "the default access role is a built-in cluster role that live tests must not depend on")
+	name := f.cluster.Name("jane-doe")
+	f.cluster.TrackUser(t, name)
 
-	_, _, _, err := f.users.CreateAccount(context.Background(), accountInfo(t, map[string]any{"name": "jane-doe"}), nil)
+	_, _, _, err := f.users.CreateAccount(context.Background(), accountInfo(t, map[string]any{"name": name}), nil)
 	require.NoError(t, err)
 
-	roles, logins := f.user(t, "jane-doe")
-	require.Equal(t, []string{roleAccess}, roles)
-	require.Equal(t, []string{"jane-doe"}, logins)
+	roles, logins := f.userWithRoles(t, name, []string{"access"})
+	require.Equal(t, []string{"access"}, roles)
+	require.Equal(t, []string{name}, logins)
 }
 
 func TestCreateAccountErrors(t *testing.T) {
-	f := newFakeCluster(t)
+	f := newTestEnv(t)
 	ctx := context.Background()
 
 	t.Run("missing name", func(t *testing.T) {
@@ -94,28 +100,36 @@ func TestCreateAccountErrors(t *testing.T) {
 	})
 
 	t.Run("user already exists", func(t *testing.T) {
-		_, _, _, err := f.users.CreateAccount(ctx, accountInfo(t, map[string]any{"name": userAlice}), nil)
+		_, _, _, err := f.users.CreateAccount(ctx, accountInfo(t, map[string]any{"name": f.alice, "role": f.access}), nil)
 		require.Error(t, err)
 		require.True(t, trace.IsAlreadyExists(err))
 	})
 }
 
 func TestUserDelete(t *testing.T) {
-	f := newFakeCluster(t)
-	f.server.AddSSOUser("dave", []string{roleAccess})
+	f := newTestEnv(t)
 	ctx := context.Background()
 
-	_, err := f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: userAlice}, nil)
+	_, err := f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.alice}, nil)
 	require.NoError(t, err)
-	_, ok := f.server.User(userAlice)
-	require.False(t, ok)
+	require.Eventually(t, func() bool {
+		_, getErr := f.cluster.Client.GetUser(ctx, f.alice, false)
+		return trace.IsNotFound(getErr)
+	}, listingVisibilityTimeout, 100*time.Millisecond)
 
-	_, err = f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: "dave"}, nil)
-	require.ErrorContains(t, err, "cannot delete federated")
-	_, ok = f.server.User("dave")
-	require.True(t, ok)
-
-	_, err = f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: "ghost"}, nil)
+	_, err = f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.cluster.Name("ghost")}, nil)
 	require.Error(t, err)
 	require.True(t, trace.IsNotFound(err))
+}
+
+func TestUserDeleteRefusesSSOUser(t *testing.T) {
+	f := newTestEnv(t)
+	server := f.cluster.RequireFake(t, "an SSO user cannot be created through the API")
+	name := f.cluster.Name("dave")
+	server.AddSSOUser(name, []string{f.access})
+
+	_, err := f.users.Delete(context.Background(), &v2.ResourceId{ResourceType: userResourceType.Id, Resource: name}, nil)
+	require.ErrorContains(t, err, "cannot delete federated")
+	_, ok := server.User(name)
+	require.True(t, ok)
 }

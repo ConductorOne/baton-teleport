@@ -10,13 +10,13 @@ import (
 	"github.com/conductorone/baton-teleport/pkg/teleportfake"
 )
 
-func TestNewConnectorValidatesAgainstFake(t *testing.T) {
-	server := teleportfake.Start(t)
+func TestNewConnectorValidates(t *testing.T) {
+	cluster := teleportfake.NewCluster(t)
 	ctx := context.Background()
 
 	builder, _, err := New(ctx, &cfg.Teleport{
-		TeleportProxyAddress: server.Addr(),
-		TeleportKeyPath:      server.IdentityPath(),
+		TeleportProxyAddress: cluster.Addr,
+		TeleportKeyPath:      cluster.IdentityPath,
 	}, nil)
 	require.NoError(t, err)
 
