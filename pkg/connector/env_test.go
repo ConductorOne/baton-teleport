@@ -11,6 +11,8 @@ import (
 	"github.com/conductorone/baton-teleport/pkg/teleportfake"
 )
 
+const aliceLogin = "alice-login"
+
 type testEnv struct {
 	cluster *teleportfake.Cluster
 	roles   *roleBuilder
@@ -35,7 +37,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		reviewer: c.CreateRole(t, "reviewer", types.RoleSpecV6{}),
 		auditor:  c.CreateRole(t, "auditor", types.RoleSpecV6{}),
 	}
-	e.alice = c.CreateUser(t, "alice", []string{e.access}, map[string][]string{"logins": {c.Name("alice")}})
+	e.alice = c.CreateUser(t, "alice", []string{e.access}, map[string][]string{"logins": {aliceLogin}})
 	e.bob = c.CreateUser(t, "bob", []string{e.access, e.reviewer}, map[string][]string{"logins": {"root"}})
 	c.AwaitListed(t, []string{e.alice, e.bob}, []string{e.access, e.reviewer, e.auditor})
 
@@ -72,9 +74,6 @@ func (e *testEnv) requireNoUpdates(t *testing.T) {
 	}
 }
 
-func expectedLoginsAfterMutation(before []string, username string) []string {
-	if slices.Contains(before, username) {
-		return slices.Clone(before)
-	}
-	return append(slices.Clone(before), username)
+func expectedLoginsAfterMutation(before []string) []string {
+	return slices.Clone(before)
 }

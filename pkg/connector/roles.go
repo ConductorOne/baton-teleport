@@ -153,26 +153,12 @@ func (r *roleBuilder) Grant(ctx context.Context, principal *v2.Resource, entitle
 		return nil, nil, fmt.Errorf("baton-teleport: only users can be granted role membership")
 	}
 
-	prodRole, err := types.NewRole(roleName, types.RoleSpecV6{
-		Options: types.RoleOptions{
-			RequireMFAType: types.RequireMFAType_SESSION,
-		},
-		Allow: types.RoleConditions{
-			Logins:     []string{userName},
-			NodeLabels: types.Labels{},
-		},
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-
 	user, err := r.client.GetUser(ctx, userName, false)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	user.SetLogins(append(user.GetLogins(), userName))
-	user.AddRole(prodRole.GetName())
+	addUserRole(user, roleName)
 	updatedUser, err := r.client.UpdateUser(ctx, user.(*types.UserV2))
 	if err != nil {
 		return nil, nil, fmt.Errorf("baton-teleport: failed to grant role: %w", err)
@@ -189,7 +175,6 @@ func (r *roleBuilder) Grant(ctx context.Context, principal *v2.Resource, entitle
 
 func (r *roleBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annotations.Annotations, error) {
 	l := ctxzap.Extract(ctx)
-	var roleList []string
 	entitlement := grant.Entitlement
 	principal := grant.Principal
 
@@ -209,14 +194,7 @@ func (r *roleBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annotations.
 		return nil, err
 	}
 
-	user.SetLogins(append(user.GetLogins(), userName))
-	for _, role := range user.GetRoles() {
-		if role != roleName {
-			roleList = append(roleList, role)
-		}
-	}
-
-	user.SetRoles(roleList)
+	removeUserRole(user, roleName)
 	updatedUser, err := r.client.UpdateUser(ctx, user.(*types.UserV2))
 	if err != nil {
 		return nil, fmt.Errorf("baton-teleport: failed to revoke role: %w", err)
@@ -229,6 +207,21 @@ func (r *roleBuilder) Revoke(ctx context.Context, grant *v2.Grant) (annotations.
 	)
 
 	return nil, nil
+}
+
+func addUserRole(user types.User, roleName string) {
+	user.AddRole(roleName)
+}
+
+func removeUserRole(user types.User, roleName string) {
+	var roleList []string
+	for _, role := range user.GetRoles() {
+		if role != roleName {
+			roleList = append(roleList, role)
+		}
+	}
+
+	user.SetRoles(roleList)
 }
 
 func newRoleBuilder(c *client.TeleportClient) *roleBuilder {
