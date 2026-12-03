@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"testing"
+	"time"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
@@ -70,7 +71,7 @@ func TestCreateAccountSeedsLoginsAndRole(t *testing.T) {
 	require.Equal(t, "password_configuration_link", secrets[0].Name)
 	require.NotEmpty(t, secrets[0].Bytes)
 
-	roles, logins := f.user(t, name)
+	roles, logins := f.userWithRoles(t, name, []string{f.reviewer})
 	require.Equal(t, []string{f.reviewer}, roles)
 	require.Equal(t, []string{name}, logins)
 }
@@ -84,7 +85,7 @@ func TestCreateAccountDefaultsToAccessRole(t *testing.T) {
 	_, _, _, err := f.users.CreateAccount(context.Background(), accountInfo(t, map[string]any{"name": name}), nil)
 	require.NoError(t, err)
 
-	roles, logins := f.user(t, name)
+	roles, logins := f.userWithRoles(t, name, []string{"access"})
 	require.Equal(t, []string{"access"}, roles)
 	require.Equal(t, []string{name}, logins)
 }
@@ -111,8 +112,10 @@ func TestUserDelete(t *testing.T) {
 
 	_, err := f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.alice}, nil)
 	require.NoError(t, err)
-	_, err = f.cluster.Client.GetUser(ctx, f.alice, false)
-	require.True(t, trace.IsNotFound(err))
+	require.Eventually(t, func() bool {
+		_, getErr := f.cluster.Client.GetUser(ctx, f.alice, false)
+		return trace.IsNotFound(getErr)
+	}, listingVisibilityTimeout, 100*time.Millisecond)
 
 	_, err = f.users.Delete(ctx, &v2.ResourceId{ResourceType: userResourceType.Id, Resource: f.cluster.Name("ghost")}, nil)
 	require.Error(t, err)

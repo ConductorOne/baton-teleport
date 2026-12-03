@@ -64,8 +64,12 @@ func TestConformanceUpdateUserReplacesOrMerges(t *testing.T) {
 	c.Observef(t, "update-user-response", "traits=%s revision_changed=%t",
 		sortedTraitKeys(updated.GetTraits()), updated.GetMetadata().Revision != before)
 
-	stored, err := c.Client.GetUser(ctx, name, false)
-	require.NoError(t, err)
+	var stored types.User
+	require.Eventually(t, func() bool {
+		var getErr error
+		stored, getErr = c.Client.GetUser(ctx, name, false)
+		return getErr == nil && stored.GetMetadata().Revision != before
+	}, 30*time.Second, 100*time.Millisecond)
 	_, hasB := stored.GetTraits()["b"]
 	c.Observef(t, "update-user-semantics", "mode=%s a=%v trait_b_present=%t roles=%v",
 		map[bool]string{true: "merge", false: "replace"}[hasB], stored.GetTraits()["a"], hasB, stored.GetRoles())
@@ -345,4 +349,50 @@ func TestConformanceCreateUserResponseAndToken(t *testing.T) {
 	if !c.IsLive() {
 		require.True(t, trace.IsNotFound(err))
 	}
+}
+
+func TestConformanceReadAfterWriteLag(t *testing.T) {
+	c := teleportfake.NewCluster(t)
+	ctx := testContext(t)
+
+	first := c.CreateRole(t, "role-a", types.RoleSpecV6{})
+	second := c.CreateRole(t, "role-b", types.RoleSpecV6{})
+	name := c.CreateUser(t, "user", []string{first, second}, nil)
+	if c.IsLive() {
+		time.Sleep(3 * time.Second)
+	}
+
+	user, err := c.Client.GetUser(ctx, name, false)
+	require.NoError(t, err)
+	user.SetRoles([]string{first})
+	_, err = c.Client.UpdateUser(ctx, userV2(t, user))
+	require.NoError(t, err)
+
+	staleAfterUpdate, settleUpdate := pollUntil(func() bool {
+		got, err := c.Client.GetUser(ctx, name, false)
+		return err == nil && len(got.GetRoles()) == 1
+	})
+	c.Observef(t, "get-user-read-after-update", "stale_reads=%d settled_within_ms=%d", staleAfterUpdate, settleUpdate.Milliseconds())
+
+	require.NoError(t, c.Client.DeleteUser(ctx, name))
+	staleAfterDelete, settleDelete := pollUntil(func() bool {
+		_, err := c.Client.GetUser(ctx, name, false)
+		return trace.IsNotFound(err)
+	})
+	c.Observef(t, "get-user-read-after-delete", "stale_reads=%d settled_within_ms=%d", staleAfterDelete, settleDelete.Milliseconds())
+
+	if !c.IsLive() {
+		require.Zero(t, staleAfterUpdate)
+		require.Zero(t, staleAfterDelete)
+	}
+}
+
+func pollUntil(done func() bool) (int, time.Duration) {
+	start := time.Now()
+	stale := 0
+	for !done() && time.Since(start) < 10*time.Second {
+		stale++
+		time.Sleep(50 * time.Millisecond)
+	}
+	return stale, time.Since(start)
 }

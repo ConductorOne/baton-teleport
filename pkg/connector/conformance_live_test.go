@@ -19,14 +19,15 @@ import (
 )
 
 const (
-	eventWaitTimeout = 90 * time.Second
+	eventWaitTimeout = 150 * time.Second
 	pageWalkLimit    = 5
+	maxEventPages    = 50
 )
 
 func probeContext(t *testing.T) context.Context {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -213,11 +214,11 @@ func TestConformanceLocks(t *testing.T) {
 }
 
 func TestConformanceAuditEvents(t *testing.T) {
+	from := time.Now().Add(-time.Minute).UTC()
 	f := newTestEnv(t)
 	f.cluster.RequireLive(t, "the fake does not implement audit events")
 	c := f.cluster
 	ctx := probeContext(t)
-	from := time.Now().Add(-5 * time.Minute).UTC()
 
 	reviewer := GetRoleResourceForTesting(t, f.reviewer, "")
 	auditor := GetRoleResourceForTesting(t, f.auditor, "")
@@ -237,29 +238,29 @@ func TestConformanceAuditEvents(t *testing.T) {
 	var found map[string]int
 	var all []events.AuditEvent
 	var lastKey string
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(eventWaitTimeout)
+	for polls := 1; ; polls++ {
 		var searchErr error
-		all, lastKey, searchErr = c.Client.SearchEvents(ctx, from, time.Now().UTC(), apidefaults.Namespace,
-			resourceChangeEventTypes, eventsPageSize, types.EventOrderAscending, "", "")
-		if searchErr != nil {
-			c.ObserveErr(t, "search-events-resource-changes", searchErr)
-			return trace.IsAccessDenied(searchErr)
+		var pages int
+		all, lastKey, pages, searchErr = searchAllEvents(ctx, c, from)
+		if !observeCall(t, c, "search-events-resource-changes-call", searchErr) {
+			return
 		}
+		c.Observef(t, "search-events-pages", "pages=%d page_size=%d", pages, eventsPageSize)
 		found = map[string]int{}
 		for _, e := range all {
-			if name := auditSubject(e); c.HasPrefix(name) {
+			if c.HasPrefix(auditSubject(e)) {
 				found[e.GetType()]++
 			}
 		}
-		for typ, n := range wanted {
-			if found[typ] < n {
-				return false
-			}
+		c.Observef(t, "search-events-poll", "poll=%d window_total=%d prefixed_by_type=%v", polls, len(all), found)
+		if eventsFound(found, wanted) || time.Now().After(deadline) {
+			break
 		}
-		return true
-	}, eventWaitTimeout, 3*time.Second)
-	if all == nil {
-		return
+		time.Sleep(5 * time.Second)
+	}
+	if !eventsFound(found, wanted) {
+		t.Errorf("expected prefixed events %v within %s, found %v", wanted, eventWaitTimeout, found)
 	}
 
 	ascending := true
@@ -331,4 +332,35 @@ func auditSubject(e events.AuditEvent) string {
 		return ev.Lock.Target.User
 	}
 	return ""
+}
+
+func eventsFound(found, wanted map[string]int) bool {
+	for typ, n := range wanted {
+		if found[typ] < n {
+			return false
+		}
+	}
+	return true
+}
+
+func searchAllEvents(ctx context.Context, c *teleportfake.Cluster, from time.Time) ([]events.AuditEvent, string, int, error) {
+	var all []events.AuditEvent
+	firstKey := ""
+	startKey := ""
+	for pages := 1; pages <= maxEventPages; pages++ {
+		page, next, err := c.Client.SearchEvents(ctx, from, time.Now().UTC(), apidefaults.Namespace,
+			resourceChangeEventTypes, eventsPageSize, types.EventOrderAscending, startKey, "")
+		if err != nil {
+			return nil, "", pages, err
+		}
+		all = append(all, page...)
+		if pages == 1 {
+			firstKey = next
+		}
+		if next == "" {
+			return all, firstKey, pages, nil
+		}
+		startKey = next
+	}
+	return all, firstKey, maxEventPages, nil
 }

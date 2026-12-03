@@ -3,6 +3,7 @@ package connector
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gravitational/teleport/api/types"
 	"github.com/stretchr/testify/require"
@@ -41,12 +42,26 @@ func newTestEnv(t *testing.T) *testEnv {
 	return e
 }
 
-func (e *testEnv) user(t *testing.T, name string) ([]string, []string) {
+func (e *testEnv) userWithRoles(t *testing.T, name string, wantRoles []string) ([]string, []string) {
 	t.Helper()
 
-	user, err := e.cluster.Client.GetUser(t.Context(), name, false)
-	require.NoError(t, err)
-	return user.GetRoles(), user.GetLogins()
+	var roles, logins []string
+	require.Eventually(t, func() bool {
+		user, err := e.cluster.Client.GetUser(t.Context(), name, false)
+		if err != nil {
+			return false
+		}
+		roles, logins = user.GetRoles(), user.GetLogins()
+		return slices.Equal(sortedCopy(roles), sortedCopy(wantRoles))
+	}, listingVisibilityTimeout, 100*time.Millisecond, "user %s did not reach roles %v", name, wantRoles)
+
+	return roles, logins
+}
+
+func sortedCopy(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
 }
 
 func (e *testEnv) requireNoUpdates(t *testing.T) {

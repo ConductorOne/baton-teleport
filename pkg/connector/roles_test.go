@@ -86,7 +86,7 @@ func TestRoleGrantAddsRoleAndUpdatesLogins(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, grants)
 
-	roles, logins := f.user(t, f.alice)
+	roles, logins := f.userWithRoles(t, f.alice, []string{f.access, f.reviewer})
 	require.ElementsMatch(t, []string{f.access, f.reviewer}, roles)
 	require.Equal(t, expectedLoginsAfterMutation([]string{f.alice}, f.alice), logins)
 }
@@ -102,7 +102,7 @@ func TestRoleGrantWhenUserHasNoLogins(t *testing.T) {
 	_, _, err := f.roles.Grant(context.Background(), principal, entitlement)
 	require.NoError(t, err)
 
-	roles, logins := f.user(t, carol)
+	roles, logins := f.userWithRoles(t, carol, []string{f.access, f.reviewer})
 	require.ElementsMatch(t, []string{f.access, f.reviewer}, roles)
 	require.Equal(t, expectedLoginsAfterMutation(nil, carol), logins)
 }
@@ -121,7 +121,7 @@ func TestRoleGrantIsIdempotent(t *testing.T) {
 		require.NoError(t, err)
 		wantLogins = expectedLoginsAfterMutation(wantLogins, f.bob)
 
-		roles, logins := f.user(t, f.bob)
+		roles, logins := f.userWithRoles(t, f.bob, []string{f.access, f.reviewer, f.auditor})
 		require.ElementsMatch(t, []string{f.access, f.reviewer, f.auditor}, roles)
 		require.Equal(t, wantLogins, logins)
 	}
@@ -178,7 +178,7 @@ func TestRoleRevokeRemovesRoleAndUpdatesLogins(t *testing.T) {
 	_, err := f.roles.Revoke(ctx, grant.NewGrant(role, roleEntitlement, principal.Id))
 	require.NoError(t, err)
 
-	roles, logins := f.user(t, f.bob)
+	roles, logins := f.userWithRoles(t, f.bob, []string{f.access})
 	require.Equal(t, []string{f.access}, roles)
 	require.Equal(t, expectedLoginsAfterMutation([]string{"root"}, f.bob), logins)
 }
@@ -192,7 +192,7 @@ func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
 	_, err := f.roles.Revoke(context.Background(), grant.NewGrant(role, roleEntitlement, principal.Id))
 	require.NoError(t, err)
 
-	roles, logins := f.user(t, f.alice)
+	roles, logins := f.userWithRoles(t, f.alice, []string{f.access})
 	require.Equal(t, []string{f.access}, roles)
 	require.Equal(t, expectedLoginsAfterMutation([]string{f.alice}, f.alice), logins)
 }
