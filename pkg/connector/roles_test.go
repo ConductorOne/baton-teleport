@@ -67,7 +67,7 @@ func TestRoleGrants(t *testing.T) {
 	require.Empty(t, grants)
 }
 
-func TestRoleGrantAddsRoleAndKeepsLogins(t *testing.T) {
+func TestRoleGrantAddsRoleAndUpdatesLogins(t *testing.T) {
 	f := newFakeCluster(t)
 	ctx := context.Background()
 
@@ -81,10 +81,10 @@ func TestRoleGrantAddsRoleAndKeepsLogins(t *testing.T) {
 
 	roles, logins := f.user(t, userAlice)
 	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
-	require.Equal(t, []string{userAlice}, logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{userAlice}, userAlice), logins)
 }
 
-func TestRoleGrantKeepsLoginsWhenUserHasNone(t *testing.T) {
+func TestRoleGrantWhenUserHasNoLogins(t *testing.T) {
 	f := newFakeCluster(t)
 	f.server.AddUser("carol", []string{roleAccess}, nil)
 
@@ -97,25 +97,27 @@ func TestRoleGrantKeepsLoginsWhenUserHasNone(t *testing.T) {
 
 	roles, logins := f.user(t, "carol")
 	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
-	require.Empty(t, logins)
+	require.Equal(t, expectedLoginsAfterMutation(nil, "carol"), logins)
 }
 
 func TestRoleGrantIsIdempotent(t *testing.T) {
 	f := newFakeCluster(t)
 	ctx := context.Background()
 
-	principal := GetUserResourceForTesting(t, userAlice, "")
-	role := GetRoleResourceForTesting(t, roleReviewer, "")
-	entitlement := GetEntitlementForTesting(role, roleReviewer, roleEntitlement)
+	principal := GetUserResourceForTesting(t, userBob, "")
+	role := GetRoleResourceForTesting(t, roleAuditor, "")
+	entitlement := GetEntitlementForTesting(role, roleAuditor, roleEntitlement)
 
+	wantLogins := []string{"root"}
 	for range 2 {
 		_, _, err := f.roles.Grant(ctx, principal, entitlement)
 		require.NoError(t, err)
-	}
+		wantLogins = expectedLoginsAfterMutation(wantLogins, userBob)
 
-	roles, logins := f.user(t, userAlice)
-	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
-	require.Equal(t, []string{userAlice}, logins)
+		roles, logins := f.user(t, userBob)
+		require.ElementsMatch(t, []string{roleAccess, roleReviewer, roleAuditor}, roles)
+		require.Equal(t, wantLogins, logins)
+	}
 }
 
 func TestRoleGrantAppearsInGrants(t *testing.T) {
@@ -157,7 +159,7 @@ func TestRoleGrantErrors(t *testing.T) {
 	})
 }
 
-func TestRoleRevokeRemovesRoleAndKeepsLogins(t *testing.T) {
+func TestRoleRevokeRemovesRoleAndUpdatesLogins(t *testing.T) {
 	f := newFakeCluster(t)
 	ctx := context.Background()
 
@@ -169,7 +171,7 @@ func TestRoleRevokeRemovesRoleAndKeepsLogins(t *testing.T) {
 
 	roles, logins := f.user(t, userBob)
 	require.Equal(t, []string{roleAccess}, roles)
-	require.Equal(t, []string{userBob, "root"}, logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{"root"}, userBob), logins)
 }
 
 func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
@@ -183,7 +185,7 @@ func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
 
 	roles, logins := f.user(t, userAlice)
 	require.Equal(t, []string{roleAccess}, roles)
-	require.Equal(t, []string{userAlice}, logins)
+	require.Equal(t, expectedLoginsAfterMutation([]string{userAlice}, userAlice), logins)
 }
 
 func TestRoleRevokeErrors(t *testing.T) {
