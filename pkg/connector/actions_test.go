@@ -59,6 +59,10 @@ func (f *fakeLockAPI) GetUser(_ context.Context, name string, _ bool) (types.Use
 	return types.NewUser(name)
 }
 
+func (f *fakeLockAPI) UpdateUser(_ context.Context, user types.User) (types.User, error) {
+	return user, nil
+}
+
 func (f *fakeLockAPI) UpsertLock(_ context.Context, l types.Lock) error {
 	if f.upsertErr != nil {
 		return f.upsertErr
@@ -393,13 +397,18 @@ func TestNilClient(t *testing.T) {
 	require.ErrorContains(t, err, "not configured")
 	_, _, err = la.unlockUser(context.Background(), args)
 	require.ErrorContains(t, err, "not configured")
+	loginArgs := newArgs(t, map[string]any{"user": "alice", "login": "root"})
+	_, _, err = la.addUserLogin(context.Background(), loginArgs)
+	require.ErrorContains(t, err, "not configured")
+	_, _, err = la.removeUserLogin(context.Background(), loginArgs)
+	require.ErrorContains(t, err, "not configured")
 }
 
 // The C1 "connector action" automation step rejects schemas that carry the
 // account enable/disable lifecycle action types, so these actions must not set
 // any lifecycle ActionType.
 func TestSchemasHaveNoLifecycleActionType(t *testing.T) {
-	for _, s := range []*v2.BatonActionSchema{lockUserSchema(), unlockUserSchema()} {
+	for _, s := range []*v2.BatonActionSchema{lockUserSchema(), unlockUserSchema(), addUserLoginSchema(), removeUserLoginSchema()} {
 		require.Empty(t, s.GetActionType(), s.GetName())
 	}
 }
@@ -418,5 +427,5 @@ func (r *recordingRegistry) RegisterAction(ctx context.Context, _ string, s *v2.
 func TestGlobalActionsRegistered(t *testing.T) {
 	reg := &recordingRegistry{}
 	require.NoError(t, (&Connector{}).GlobalActions(context.Background(), reg))
-	require.ElementsMatch(t, []string{"lock_user", "unlock_user"}, reg.names)
+	require.ElementsMatch(t, []string{"lock_user", "unlock_user", "add_user_login", "remove_user_login"}, reg.names)
 }

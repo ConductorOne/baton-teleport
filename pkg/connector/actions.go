@@ -39,6 +39,7 @@ const (
 // lockAPI is the subset of the Teleport client used by the lock actions.
 type lockAPI interface {
 	GetUser(ctx context.Context, name string, withSecrets bool) (types.User, error)
+	UpdateUser(ctx context.Context, user types.User) (types.User, error)
 	GetCurrentUser(ctx context.Context) (types.User, error)
 	IdentityCommonName() string
 	UpsertLock(ctx context.Context, lock types.Lock) error
@@ -70,6 +71,12 @@ func (d *Connector) GlobalActions(ctx context.Context, registry actions.ActionRe
 	}
 	if err := registry.Register(ctx, unlockUserSchema(), la.unlockUser); err != nil {
 		return fmt.Errorf("baton-teleport: failed to register %s action: %w", unlockUserActionName, err)
+	}
+	if err := registry.Register(ctx, addUserLoginSchema(), la.addUserLogin); err != nil {
+		return fmt.Errorf("baton-teleport: failed to register %s action: %w", addUserLoginActionName, err)
+	}
+	if err := registry.Register(ctx, removeUserLoginSchema(), la.removeUserLogin); err != nil {
+		return fmt.Errorf("baton-teleport: failed to register %s action: %w", removeUserLoginActionName, err)
 	}
 	return nil
 }
@@ -199,15 +206,21 @@ func (l *lockActions) requireUserArg(args *structpb.Struct) (string, error) {
 	return user, nil
 }
 
+const (
+	lockRBACHint = "missing lock RBAC; the connector role needs rules for resource 'lock' " +
+		"with verbs [list, create, read, update, delete] (and read on 'user')"
+	userRBACHint = "missing user RBAC; the connector role needs rules for resource 'user' with verbs [read, update]"
+)
+
 // wrapAPIError adds an actionable hint for RBAC failures.
 func wrapAPIError(err error, format string, a ...any) error {
+	return wrapAPIErrorWithHint(err, lockRBACHint, format, a...)
+}
+
+func wrapAPIErrorWithHint(err error, hint, format string, a ...any) error {
 	msg := fmt.Sprintf(format, a...)
 	if trace.IsAccessDenied(err) {
-		return fmt.Errorf(
-			"baton-teleport: %s: missing lock RBAC; the connector role needs rules for resource 'lock' "+
-				"with verbs [list, create, read, update, delete] (and read on 'user'): %w",
-			msg, err,
-		)
+		return fmt.Errorf("baton-teleport: %s: %s: %w", msg, hint, err)
 	}
 	return fmt.Errorf("baton-teleport: %s: %w", msg, err)
 }
@@ -221,7 +234,7 @@ func (l *lockActions) lockUser(ctx context.Context, args *structpb.Struct) (*str
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := l.refuseOwnUser(ctx, user); err != nil {
+	if err := l.refuseOwnUser(ctx, user, "lock", "locking it would block the connector credential", lockRBACHint); err != nil {
 		return nil, nil, err
 	}
 	if _, err := l.api.GetUser(ctx, user, false); err != nil {
@@ -276,13 +289,13 @@ func (l *lockActions) ownUsernames(ctx context.Context) (map[string]struct{}, er
 	return names, nil
 }
 
-func (l *lockActions) refuseOwnUser(ctx context.Context, user string) error {
+func (l *lockActions) refuseOwnUser(ctx context.Context, user, verb, consequence, rbacHint string) error {
 	own, err := l.ownUsernames(ctx)
 	if err != nil {
-		return wrapAPIError(err, "refusing to lock %q: cannot determine the connector's own Teleport user", user)
+		return wrapAPIErrorWithHint(err, rbacHint, "refusing to %s %q: cannot determine the connector's own Teleport user", verb, user)
 	}
 	if _, ok := own[user]; ok {
-		return fmt.Errorf("baton-teleport: refusing to lock %s: it is the connector's own Teleport user; locking it would block the connector credential", user)
+		return fmt.Errorf("baton-teleport: refusing to %s %s: it is the connector's own Teleport user; %s", verb, user, consequence)
 	}
 	return nil
 }

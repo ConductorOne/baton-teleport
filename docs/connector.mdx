@@ -24,14 +24,16 @@ This connector does not support account deprovisioning. You must deprovision acc
 
 ### Connector actions
 
-The connector exposes two actions that you can run from a C1 automation using the **Connector action** step. Locking requires Teleport Enterprise (Identity Governance).
+The connector exposes four actions that you can run from a C1 automation using the **Connector action** step. Locking requires Teleport Enterprise (Identity Governance).
 
 | Action | Arguments | Description |
 | :--- | :--- | :--- |
 | `lock_user` | `user` (required): Teleport username. `duration` (optional): positive duration such as `30m` or `24h` (a bare number is read as seconds; days are not supported); omit for a lock that never expires. `message` (optional): message shown to the locked-out user. | Locks the user. New requests are rejected and active sessions are terminated. The user must exist. Each call creates a new lock named `c1-<uuid>`. Repeated calls create separate locks, each with its own expiry. The user stays blocked until the last non-expired lock expires or is removed. The action refuses to lock the connector's own Teleport user (the user the connector authenticates as). It fails closed: if the connector cannot determine its own user, it returns an error and creates no lock. Returns `lock_name` and `expires`. |
 | `unlock_user` | `user` (required): Teleport username. | Deletes every non-expired lock that targets exactly this user, whatever the lock name or creator, including locks that people created with `tctl`. Expired locks are ignored. Locks on roles, devices or compound targets (for example user and role) are not deleted. The user does not need to exist. The connector logs the name of each deleted lock. Returns `deleted_locks` and `deleted_lock_names`. |
+| `add_user_login` | `user` (required): Teleport username. `login` (required): the login to add. The connector trims whitespace and rejects an empty value. | Adds the login to the `logins` trait of the user. Other traits and roles are not changed. If the login is already present, the action succeeds and does not update the user. The user must exist. The action refuses to change the connector's own Teleport user. If another writer changes the user at the same time, the connector reads the user again and retries, up to 3 attempts in total. Returns `user`, `logins` (the list after the action), `applied` (true on every successful call: the `logins` trait is in the requested state) and `changed` (true only if this call updated the user). |
+| `remove_user_login` | `user` (required): Teleport username. `login` (required): the login to remove. | Removes the login from the `logins` trait of the user. It follows the same rules as `add_user_login`. If the login is not present, the action succeeds and does not update the user. |
 
-To use these actions, the Teleport role used by the connector needs the following rule, plus read access to users:
+To use the lock actions, the Teleport role used by the connector needs the following rule, plus read access to users:
 
 ```yaml
 rules:
@@ -41,7 +43,13 @@ rules:
 
 The user resource status reflects only the Teleport login lockout (`user.status.is_locked`), which Teleport sets after repeated failed logins. It does not reflect locks that `lock_user` creates, or any other Teleport lock resource. A user that is locked with `lock_user` still syncs as enabled.
 
+To use the login actions, the role needs `read` and `update` verbs on the `user` resource.
+
+Teleport grants SSH access through roles. The login actions change only the `logins` trait of the user. The trait allows a login only when a role that the user holds lists logins with a template that references the trait, such as `{{internal.logins}}` or `{{external.logins}}`. A role with fixed logins ignores the trait. To allow a login, a role that is assigned to the user must allow it, either through the trait template or by listing the login directly. The connector does not check the format of a login value. It only trims whitespace and rejects an empty value.
+
 Example arguments for `lock_user`: `{"user": "jane-doe", "duration": "24h", "message": "Locked pending investigation"}`.
+
+Example automation use for `add_user_login`: run the action with `{"user": "jane-doe", "login": "ubuntu"}` to add `ubuntu` to the `logins` trait of the user. A role assigned to the user must also allow the login. Run `remove_user_login` with the same arguments to remove the login from the trait.
 
 ## Configure the Teleport connector
 
