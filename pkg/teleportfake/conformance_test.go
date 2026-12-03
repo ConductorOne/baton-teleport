@@ -2,14 +2,14 @@ package teleportfake_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gravitational/teleport/api/client/proto"
+	userspb "github.com/gravitational/teleport/api/gen/proto/go/teleport/users/v1"
 	"github.com/gravitational/teleport/api/types"
 	"github.com/gravitational/trace"
 	"github.com/stretchr/testify/require"
@@ -25,23 +25,6 @@ func testContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	return ctx
-}
-
-func describeErr(err error) string {
-	if err == nil {
-		return "nil"
-	}
-
-	return "type=" + fmt.Sprintf("%T", trace.Unwrap(err)) +
-		" not_found=" + boolString(trace.IsNotFound(err)) +
-		" already_exists=" + boolString(trace.IsAlreadyExists(err)) +
-		" bad_parameter=" + boolString(trace.IsBadParameter(err)) +
-		" compare_failed=" + boolString(trace.IsCompareFailed(err)) +
-		" msg=" + err.Error()
-}
-
-func boolString(b bool) string {
-	return strconv.FormatBool(b)
 }
 
 func sortedTraitKeys(traits map[string][]string) string {
@@ -108,37 +91,37 @@ func TestConformanceErrorCodes(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = c.Client.GetUser(ctx, missing, false)
-	c.Observef(t, "get-user-not-found", "%s", describeErr(err))
+	c.Observef(t, "get-user-not-found", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsNotFound(err))
 	}
 
 	err = c.Client.DeleteUser(ctx, missing)
-	c.Observef(t, "delete-user-not-found", "%s", describeErr(err))
+	c.Observef(t, "delete-user-not-found", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsNotFound(err))
 	}
 
 	_, err = c.Client.CreateUser(ctx, userV2(t, existingUser))
-	c.Observef(t, "create-user-already-exists", "%s", describeErr(err))
+	c.Observef(t, "create-user-already-exists", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsAlreadyExists(err))
 	}
 
 	_, err = c.Client.GetRole(ctx, missing)
-	c.Observef(t, "get-role-not-found", "%s", describeErr(err))
+	c.Observef(t, "get-role-not-found", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsNotFound(err))
 	}
 
 	_, err = c.Client.CreateRole(ctx, existingRole)
-	c.Observef(t, "create-role-already-exists", "%s", describeErr(err))
+	c.Observef(t, "create-role-already-exists", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsAlreadyExists(err))
 	}
 
 	err = c.Client.DeleteRole(ctx, missing)
-	c.Observef(t, "delete-role-not-found", "%s", describeErr(err))
+	c.Observef(t, "delete-role-not-found", "%s", teleportfake.DescribeErr(err))
 	if !c.IsLive() {
 		require.True(t, trace.IsNotFound(err))
 	}
@@ -163,15 +146,15 @@ func TestConformanceStaleRevision(t *testing.T) {
 
 	stale.SetTraits(map[string][]string{"a": {"3"}})
 	_, staleErr := c.Client.UpdateUser(ctx, stale)
-	c.Observef(t, "update-user-stale-revision", "rejected=%t %s", staleErr != nil, describeErr(staleErr))
+	c.Observef(t, "update-user-stale-revision", "rejected=%t %s", staleErr != nil, teleportfake.DescribeErr(staleErr))
 
 	stored, err := c.Client.GetUser(ctx, name, false)
 	require.NoError(t, err)
 	c.Observef(t, "update-user-stale-revision-stored", "a=%v", stored.GetTraits()["a"])
 
 	if !c.IsLive() {
-		require.NoError(t, staleErr)
-		require.Equal(t, []string{"3"}, stored.GetTraits()["a"])
+		require.True(t, trace.IsCompareFailed(staleErr))
+		require.Equal(t, []string{"2"}, stored.GetTraits()["a"])
 	}
 }
 
@@ -221,4 +204,145 @@ func resolveLogins(allowed, logins []string) []string {
 
 	sort.Strings(resolved)
 	return slices.Compact(resolved)
+}
+
+func TestConformancePing(t *testing.T) {
+	c := teleportfake.NewCluster(t)
+
+	resp, err := c.Client.Ping(testContext(t))
+	require.NoError(t, err)
+
+	major, _, _ := strings.Cut(resp.ServerVersion, ".")
+	c.Observef(t, "ping-response", "cluster_name_present=%t server_version_major=%s is_boring=%t license_expiry_present=%t features_present=%t",
+		resp.ClusterName != "", major, resp.IsBoring, resp.LicenseExpiry != nil, resp.ServerFeatures != nil)
+	require.NotEmpty(t, resp.ClusterName)
+	require.NotEmpty(t, resp.ServerVersion)
+}
+
+func TestConformanceUserListPaging(t *testing.T) {
+	c := teleportfake.NewCluster(t)
+	ctx := testContext(t)
+
+	role := c.CreateRole(t, "role", types.RoleSpecV6{})
+	var users []string
+	for _, suffix := range []string{"user-a", "user-b", "user-c"} {
+		users = append(users, c.CreateUser(t, suffix, []string{role}, nil))
+	}
+	c.AwaitListed(t, users, []string{role})
+
+	var token string
+	pages, seen, sorted := 0, 0, true
+	var previous string
+	for {
+		resp, err := c.Client.ListUsers(ctx, &userspb.ListUsersRequest{PageSize: 1, PageToken: token})
+		require.NoError(t, err)
+		if pages == 0 {
+			c.Observef(t, "list-users-page-size-1", "returned=%d next_token_shape=%s", len(resp.Users), teleportfake.KeyShape(resp.NextPageToken))
+		}
+		for _, u := range resp.Users {
+			if c.HasPrefix(u.GetName()) {
+				seen++
+			}
+			sorted = sorted && u.GetName() >= previous
+			previous = u.GetName()
+		}
+		pages++
+		token = resp.NextPageToken
+		if token == "" || pages > 1000 {
+			break
+		}
+	}
+	c.Observef(t, "list-users-walk", "pages_ge_prefixed=%t prefixed_seen=%d sorted_by_name=%t", pages >= 3, seen, sorted)
+	require.Equal(t, 3, seen)
+
+	all, err := c.Client.ListUsers(ctx, &userspb.ListUsersRequest{PageSize: 100000})
+	c.Observef(t, "list-users-oversized-page", "%s returned_ge_3=%t next_token_shape=%s", teleportfake.DescribeErr(err), all != nil && len(all.Users) >= 3, shapeOf(all))
+}
+
+func shapeOf(resp *userspb.ListUsersResponse) string {
+	if resp == nil {
+		return "nil"
+	}
+	return teleportfake.KeyShape(resp.NextPageToken)
+}
+
+func TestConformanceRoleListPaging(t *testing.T) {
+	c := teleportfake.NewCluster(t)
+	ctx := testContext(t)
+
+	var roles []string
+	for _, suffix := range []string{"role-a", "role-b", "role-c"} {
+		roles = append(roles, c.CreateRole(t, suffix, types.RoleSpecV6{}))
+	}
+	c.AwaitListed(t, nil, roles)
+
+	startKey := ""
+	pages, seen := 0, 0
+	for {
+		resp, err := c.Client.ListRoles(ctx, &proto.ListRolesRequest{Limit: 1, StartKey: startKey})
+		require.NoError(t, err)
+		if pages == 0 {
+			c.Observef(t, "list-roles-limit-1", "returned=%d next_key_shape=%s", len(resp.Roles), teleportfake.KeyShape(resp.NextKey))
+		}
+		for _, r := range resp.Roles {
+			if c.HasPrefix(r.GetName()) {
+				seen++
+			}
+		}
+		pages++
+		startKey = resp.NextKey
+		if startKey == "" || pages > 1000 {
+			break
+		}
+	}
+	c.Observef(t, "list-roles-walk", "pages_ge_prefixed=%t prefixed_seen=%d", pages >= 3, seen)
+	require.Equal(t, 3, seen)
+
+	all, err := c.Client.GetRoles(ctx)
+	require.NoError(t, err)
+	found := 0
+	for _, r := range all {
+		if c.HasPrefix(r.GetName()) {
+			found++
+		}
+	}
+	require.Equal(t, 3, found)
+}
+
+func TestConformanceCreateUserResponseAndToken(t *testing.T) {
+	c := teleportfake.NewCluster(t)
+	ctx := testContext(t)
+
+	role := c.CreateRole(t, "role", types.RoleSpecV6{})
+	user, err := types.NewUser(c.Name("user"))
+	require.NoError(t, err)
+	user.SetRoles([]string{role})
+	user.SetTraits(map[string][]string{"logins": {"trait-login"}})
+
+	created, err := c.Client.CreateUser(ctx, userV2(t, user))
+	require.NoError(t, err)
+	c.TrackUser(t, c.Name("user"))
+	c.Observef(t, "create-user-response", "revision_present=%t created_by_present=%t user_type=%s status_locked=%t traits=%s roles=%v",
+		created.GetMetadata().Revision != "", !created.GetCreatedBy().Time.IsZero(), created.GetUserType(),
+		created.GetStatus().IsLocked, sortedTraitKeys(created.GetTraits()), created.GetRoles())
+
+	token, err := c.Client.CreateResetPasswordToken(ctx, &proto.CreateResetPasswordTokenRequest{
+		Name: user.GetName(),
+		TTL:  proto.Duration(24 * time.Hour),
+	})
+	c.Observef(t, "create-reset-password-token", "%s", teleportfake.DescribeErr(err))
+	if err == nil {
+		c.Observef(t, "create-reset-password-token-shape", "url_present=%t url_has_invite_path=%t user_matches=%t",
+			token.GetURL() != "", strings.Contains(token.GetURL(), "/web/"), token.GetUser() == user.GetName())
+		require.NotEmpty(t, token.GetURL())
+	}
+
+	_, err = c.Client.CreateResetPasswordToken(ctx, &proto.CreateResetPasswordTokenRequest{
+		Name: c.Name("missing"),
+		TTL:  proto.Duration(time.Hour),
+	})
+	c.Observef(t, "create-reset-password-token-missing-user", "%s", teleportfake.DescribeErr(err))
+	if !c.IsLive() {
+		require.True(t, trace.IsNotFound(err))
+	}
 }

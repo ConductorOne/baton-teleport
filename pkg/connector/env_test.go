@@ -36,6 +36,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	e.alice = c.CreateUser(t, "alice", []string{e.access}, map[string][]string{"logins": {c.Name("alice")}})
 	e.bob = c.CreateUser(t, "bob", []string{e.access, e.reviewer}, map[string][]string{"logins": {"root"}})
+	c.AwaitListed(t, []string{e.alice, e.bob}, []string{e.access, e.reviewer, e.auditor})
 
 	return e
 }

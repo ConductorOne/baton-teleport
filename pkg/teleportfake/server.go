@@ -305,8 +305,14 @@ func (u usersService) UpdateUser(_ context.Context, req *userspb.UpdateUserReque
 	defer u.s.mu.Unlock()
 
 	name := req.User.GetName()
-	if _, ok := u.s.users[name]; !ok {
+	current, ok := u.s.users[name]
+	if !ok {
 		return nil, trail.ToGRPC(trace.NotFound("user %q is not found", name))
+	}
+	if revision := req.User.GetRevision(); revision != "" && revision != current.GetRevision() {
+		return nil, trail.ToGRPC(trace.CompareFailed(
+			"resource revision does not match, it may have been concurrently created|modified|deleted; " +
+				"please work from the latest state, or use --force to overwrite"))
 	}
 
 	user := req.User.DeepCopy().(*types.UserV2)

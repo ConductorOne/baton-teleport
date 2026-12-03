@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"testing"
+	"time"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/types/grant"
@@ -11,7 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const roleEntitlement = "member"
+const (
+	roleEntitlement          = "member"
+	listingVisibilityTimeout = 45 * time.Second
+)
 
 func TestRoleList(t *testing.T) {
 	f := newTestEnv(t)
@@ -134,10 +138,12 @@ func TestRoleGrantAppearsInGrants(t *testing.T) {
 	_, _, err := f.roles.Grant(ctx, principal, entitlement)
 	require.NoError(t, err)
 
-	f.roles.userCache = nil
-	grants, _, err := f.roles.Grants(ctx, role, rs.SyncOpAttrs{})
-	require.NoError(t, err)
-	require.Len(t, grants, 1)
+	var grants []*v2.Grant
+	require.Eventually(t, func() bool {
+		f.roles.userCache = nil
+		grants, _, err = f.roles.Grants(ctx, role, rs.SyncOpAttrs{})
+		return err == nil && len(grants) == 1
+	}, listingVisibilityTimeout, time.Second)
 	require.Equal(t, f.alice, grants[0].Principal.Id.Resource)
 }
 
