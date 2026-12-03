@@ -39,6 +39,7 @@ const (
 // lockAPI is the subset of the Teleport client used by the lock actions.
 type lockAPI interface {
 	GetUser(ctx context.Context, name string, withSecrets bool) (types.User, error)
+	UpdateUser(ctx context.Context, user types.User) (types.User, error)
 	GetCurrentUser(ctx context.Context) (types.User, error)
 	IdentityCommonName() string
 	UpsertLock(ctx context.Context, lock types.Lock) error
@@ -70,6 +71,12 @@ func (d *Connector) GlobalActions(ctx context.Context, registry actions.ActionRe
 	}
 	if err := registry.Register(ctx, unlockUserSchema(), la.unlockUser); err != nil {
 		return fmt.Errorf("baton-teleport: failed to register %s action: %w", unlockUserActionName, err)
+	}
+	if err := registry.Register(ctx, addUserLoginSchema(), la.addUserLogin); err != nil {
+		return fmt.Errorf("baton-teleport: failed to register %s action: %w", addUserLoginActionName, err)
+	}
+	if err := registry.Register(ctx, removeUserLoginSchema(), la.removeUserLogin); err != nil {
+		return fmt.Errorf("baton-teleport: failed to register %s action: %w", removeUserLoginActionName, err)
 	}
 	return nil
 }
@@ -221,7 +228,7 @@ func (l *lockActions) lockUser(ctx context.Context, args *structpb.Struct) (*str
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := l.refuseOwnUser(ctx, user); err != nil {
+	if err := l.refuseOwnUser(ctx, user, "lock", "locking it would block the connector credential"); err != nil {
 		return nil, nil, err
 	}
 	if _, err := l.api.GetUser(ctx, user, false); err != nil {
@@ -276,13 +283,13 @@ func (l *lockActions) ownUsernames(ctx context.Context) (map[string]struct{}, er
 	return names, nil
 }
 
-func (l *lockActions) refuseOwnUser(ctx context.Context, user string) error {
+func (l *lockActions) refuseOwnUser(ctx context.Context, user, verb, consequence string) error {
 	own, err := l.ownUsernames(ctx)
 	if err != nil {
-		return wrapAPIError(err, "refusing to lock %q: cannot determine the connector's own Teleport user", user)
+		return wrapAPIError(err, "refusing to %s %q: cannot determine the connector's own Teleport user", verb, user)
 	}
 	if _, ok := own[user]; ok {
-		return fmt.Errorf("baton-teleport: refusing to lock %s: it is the connector's own Teleport user; locking it would block the connector credential", user)
+		return fmt.Errorf("baton-teleport: refusing to %s %s: it is the connector's own Teleport user; %s", verb, user, consequence)
 	}
 	return nil
 }
