@@ -7,56 +7,201 @@ import (
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/types/grant"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
-	"github.com/conductorone/baton-teleport/pkg/client"
+	"github.com/gravitational/trace"
 	"github.com/stretchr/testify/require"
 )
 
-var (
-	proxyAddrTest   = "conductorone-c1.teleport.sh:443"
-	filePathTest    = "../../auth.pem"
-	roleName        = "reviewer"
-	roleDescription = "Review access requests"
-	roleEntitlement = "member"
-	userName        = "miguel_chavez_m@hotmail.com"
-	userDescription = "user for testing"
-)
+const roleEntitlement = "member"
 
-func TestRoles(t *testing.T) {
+func TestRoleList(t *testing.T) {
+	f := newFakeCluster(t)
+
+	res, _, err := f.roles.List(context.Background(), nil, rs.SyncOpAttrs{})
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(res))
+	for _, r := range res {
+		require.Equal(t, roleResourceType.Id, r.Id.ResourceType)
+		names = append(names, r.Id.Resource)
+	}
+	require.ElementsMatch(t, []string{roleAccess, roleReviewer, roleAuditor}, names)
+
+	profile := rs.GetProfile(res[0]).AsMap()
+	require.NotEmpty(t, profile["role_name"])
+	require.NotEmpty(t, profile["role_id"])
+}
+
+func TestRoleGet(t *testing.T) {
+	f := newFakeCluster(t)
 	ctx := context.Background()
-	if !CheckFileExists(filePathTest) {
-		t.Skip()
+
+	res, _, err := f.roles.Get(ctx, &v2.ResourceId{ResourceType: roleResourceType.Id, Resource: roleReviewer}, nil)
+	require.NoError(t, err)
+	require.Equal(t, roleReviewer, res.Id.Resource)
+	require.Equal(t, "Review access requests", rs.GetProfile(res).AsMap()["role_description"])
+
+	_, _, err = f.roles.Get(ctx, &v2.ResourceId{ResourceType: roleResourceType.Id, Resource: "missing"}, nil)
+	require.Error(t, err)
+	require.True(t, trace.IsNotFound(err))
+}
+
+func TestRoleGrants(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+
+	reviewer := GetRoleResourceForTesting(t, roleReviewer, "")
+	grants, _, err := f.roles.Grants(ctx, reviewer, rs.SyncOpAttrs{})
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	require.Equal(t, userBob, grants[0].Principal.Id.Resource)
+	require.Equal(t, "role:"+roleReviewer+":"+roleMembership, grants[0].Entitlement.Id)
+
+	access := GetRoleResourceForTesting(t, roleAccess, "")
+	grants, _, err = f.roles.Grants(ctx, access, rs.SyncOpAttrs{})
+	require.NoError(t, err)
+	require.Len(t, grants, 2)
+
+	auditor := GetRoleResourceForTesting(t, roleAuditor, "")
+	grants, _, err = f.roles.Grants(ctx, auditor, rs.SyncOpAttrs{})
+	require.NoError(t, err)
+	require.Empty(t, grants)
+}
+
+func TestRoleGrantAddsRoleAndKeepsLogins(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+
+	principal := GetUserResourceForTesting(t, userAlice, "")
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+	entitlement := GetEntitlementForTesting(role, roleReviewer, roleEntitlement)
+
+	grants, _, err := f.roles.Grant(ctx, principal, entitlement)
+	require.NoError(t, err)
+	require.Empty(t, grants)
+
+	roles, logins := f.user(t, userAlice)
+	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
+	require.Equal(t, []string{userAlice}, logins)
+}
+
+func TestRoleGrantKeepsLoginsWhenUserHasNone(t *testing.T) {
+	f := newFakeCluster(t)
+	f.server.AddUser("carol", []string{roleAccess}, nil)
+
+	principal := GetUserResourceForTesting(t, "carol", "")
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+	entitlement := GetEntitlementForTesting(role, roleReviewer, roleEntitlement)
+
+	_, _, err := f.roles.Grant(context.Background(), principal, entitlement)
+	require.NoError(t, err)
+
+	roles, logins := f.user(t, "carol")
+	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
+	require.Empty(t, logins)
+}
+
+func TestRoleGrantIsIdempotent(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+
+	principal := GetUserResourceForTesting(t, userAlice, "")
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+	entitlement := GetEntitlementForTesting(role, roleReviewer, roleEntitlement)
+
+	for range 2 {
+		_, _, err := f.roles.Grant(ctx, principal, entitlement)
+		require.NoError(t, err)
 	}
 
-	cliTest, err := client.New(ctx, proxyAddrTest, filePathTest, "")
-	require.Nil(t, err)
+	roles, logins := f.user(t, userAlice)
+	require.ElementsMatch(t, []string{roleAccess, roleReviewer}, roles)
+	require.Equal(t, []string{userAlice}, logins)
+}
 
-	r := &roleBuilder{
-		resourceType: roleResourceType,
-		client:       cliTest,
-	}
+func TestRoleGrantAppearsInGrants(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
 
-	principal := GetUserResourceForTesting(t, userName, userDescription)
-	resource := GetRoleResourceForTesting(t, roleName, roleDescription)
+	principal := GetUserResourceForTesting(t, userAlice, "")
+	role := GetRoleResourceForTesting(t, roleAuditor, "")
+	entitlement := GetEntitlementForTesting(role, roleAuditor, roleEntitlement)
 
-	t.Run("role builder should fetch a list of users", func(t *testing.T) {
-		res, _, err := r.List(ctx, &v2.ResourceId{}, rs.SyncOpAttrs{})
-		require.Nil(t, err)
-		require.NotNil(t, res)
+	_, _, err := f.roles.Grant(ctx, principal, entitlement)
+	require.NoError(t, err)
+
+	f.roles.userCache = nil
+	grants, _, err := f.roles.Grants(ctx, role, rs.SyncOpAttrs{})
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	require.Equal(t, userAlice, grants[0].Principal.Id.Resource)
+}
+
+func TestRoleGrantErrors(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+	entitlement := GetEntitlementForTesting(role, roleReviewer, roleEntitlement)
+
+	t.Run("principal is not a user", func(t *testing.T) {
+		_, _, err := f.roles.Grant(ctx, role, entitlement)
+		require.ErrorContains(t, err, "only users can be granted role membership")
+		require.Zero(t, f.server.UpdateCalls())
 	})
 
-	t.Run("role builder revoke a role", func(t *testing.T) {
-		gr := grant.NewGrant(resource, roleEntitlement, principal.Id)
-		require.NotNil(t, gr)
+	t.Run("user not found", func(t *testing.T) {
+		principal := GetUserResourceForTesting(t, "ghost", "")
+		_, _, err := f.roles.Grant(ctx, principal, entitlement)
+		require.Error(t, err)
+		require.True(t, trace.IsNotFound(err))
+		require.Zero(t, f.server.UpdateCalls())
+	})
+}
 
-		_, err = r.Revoke(ctx, gr)
-		require.Nil(t, err)
+func TestRoleRevokeRemovesRoleAndKeepsLogins(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+
+	principal := GetUserResourceForTesting(t, userBob, "")
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+
+	_, err := f.roles.Revoke(ctx, grant.NewGrant(role, roleEntitlement, principal.Id))
+	require.NoError(t, err)
+
+	roles, logins := f.user(t, userBob)
+	require.Equal(t, []string{roleAccess}, roles)
+	require.Equal(t, []string{userBob, "root"}, logins)
+}
+
+func TestRoleRevokeRoleUserDoesNotHave(t *testing.T) {
+	f := newFakeCluster(t)
+
+	principal := GetUserResourceForTesting(t, userAlice, "")
+	role := GetRoleResourceForTesting(t, roleAuditor, "")
+
+	_, err := f.roles.Revoke(context.Background(), grant.NewGrant(role, roleEntitlement, principal.Id))
+	require.NoError(t, err)
+
+	roles, logins := f.user(t, userAlice)
+	require.Equal(t, []string{roleAccess}, roles)
+	require.Equal(t, []string{userAlice}, logins)
+}
+
+func TestRoleRevokeErrors(t *testing.T) {
+	f := newFakeCluster(t)
+	ctx := context.Background()
+	role := GetRoleResourceForTesting(t, roleReviewer, "")
+
+	t.Run("principal is not a user", func(t *testing.T) {
+		_, err := f.roles.Revoke(ctx, grant.NewGrant(role, roleEntitlement, role.Id))
+		require.ErrorContains(t, err, "only users can have role membership revoked")
+		require.Zero(t, f.server.UpdateCalls())
 	})
 
-	t.Run("role builder grant a role", func(t *testing.T) {
-		entitlement := GetEntitlementForTesting(resource, roleName, roleEntitlement)
-		require.NotNil(t, entitlement)
-
-		_, _, err = r.Grant(ctx, principal, entitlement)
-		require.Nil(t, err)
+	t.Run("user not found", func(t *testing.T) {
+		principal := GetUserResourceForTesting(t, "ghost", "")
+		_, err := f.roles.Revoke(ctx, grant.NewGrant(role, roleEntitlement, principal.Id))
+		require.Error(t, err)
+		require.True(t, trace.IsNotFound(err))
+		require.Zero(t, f.server.UpdateCalls())
 	})
 }
