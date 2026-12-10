@@ -1,7 +1,7 @@
 # `baton-teleport` [![Go Reference](https://pkg.go.dev/badge/github.com/conductorone/baton-teleport.svg)](https://pkg.go.dev/github.com/conductorone/baton-teleport) ![ci](https://github.com/conductorone/baton-teleport/actions/workflows/ci.yaml/badge.svg)
 `baton-teleport` is a connector for teleport built using the [Baton SDK](https://github.com/conductorone/baton-sdk). It communicates with the teleport API to sync data about users, roles, nodes, apps, and databases.
 
-Check out [Baton](https://github.com/conductorone/baton) to learn more about the project in general.
+Check out [Baton](https://github.com/conductorone/baton-sdk) to learn more about the project in general.
 
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
@@ -66,13 +66,12 @@ baton resources
 
 ```
 docker run --rm -v $(pwd):/out -e BATON_PROXYADDR=clientProxy public.ecr.aws/conductorone/baton-teleport:latest -f "/out/sync.c1z"
-docker run --rm -v $(pwd):/out ghcr.io/conductorone/baton:latest -f "/out/sync.c1z" resources
 ```
 
 ## Source
 
 ```
-go install github.com/conductorone/baton/cmd/baton@main
+git clone --depth 1 https://github.com/ConductorOne/baton-sdk && (cd baton-sdk && go install ./cmd/baton)
 go install github.com/conductorone/baton-teleport/cmd/baton-teleport@main
 
 BATON_PROXYADDR=clientProxy baton-teleport
